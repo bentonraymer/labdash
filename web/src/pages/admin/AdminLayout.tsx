@@ -18,7 +18,7 @@ const nav: { to: string; label: string; icon: LucideIcon; group?: string }[] = [
   { to: "/network/devices", label: "Devices", icon: Network, group: "Network" },
   { to: "/network/ips", label: "IP Addresses", icon: Server, group: "Network" },
   { to: "/network/vulns", label: "Vulnerabilities", icon: ShieldAlert, group: "Network" },
-  { to: "/docs", label: "Docs", icon: FileText, group: "Knowledge" },
+  { to: "/docs", label: "Docs", icon: FileText, group: "Planning" },
   { to: "/todos", label: "Todos", icon: ListTodo, group: "Planning" },
   { to: "/reminders", label: "Reminders", icon: AlarmClock, group: "Planning" },
   { to: "/settings", label: "Settings", icon: Settings, group: "System" },
