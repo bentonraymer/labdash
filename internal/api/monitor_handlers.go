@@ -21,6 +21,7 @@ type MonitorView struct {
 	Name            string           `json:"name"`
 	Kind            string           `json:"kind"`
 	Target          string           `json:"target"`         // explicit override ('' = derived)
+	TargetMode      string           `json:"targetMode"`     // access mode pinned at setup ('' = follow global)
 	ResolvedTarget  string           `json:"resolvedTarget"` // what is actually checked
 	IntervalS       int              `json:"intervalS"`
 	TimeoutS        int              `json:"timeoutS"`
@@ -51,7 +52,7 @@ func (s *Server) reloadMonitors() {
 
 func (s *Server) listMonitors(ctx context.Context, where string, args ...any) ([]*MonitorView, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT m.id, m.service_id, COALESCE(sv.name, ''), COALESCE(sv.icon, ''), sv.section_id, m.name, m.kind, m.target,
+		SELECT m.id, m.service_id, COALESCE(sv.name, ''), COALESCE(sv.icon, ''), sv.section_id, m.name, m.kind, m.target, m.target_mode,
 		       m.interval_s, m.timeout_s, m.retries, m.expected_status, m.keyword, m.ignore_tls, m.enabled, m.muted,
 		       m.pushover_priority, m.pushover_sound, m.status, m.last_check_at, m.last_change_at, m.last_latency_ms, m.last_message,
 		       sv.archived_at IS NOT NULL
@@ -66,7 +67,7 @@ func (s *Server) listMonitors(ctx context.Context, where string, args ...any) ([
 		var m MonitorView
 		var svc, sec, lat sql.NullInt64
 		var lastCheck, lastChange sql.NullString
-		if err := rows.Scan(&m.ID, &svc, &m.ServiceName, &m.ServiceIcon, &sec, &m.Name, &m.Kind, &m.Target,
+		if err := rows.Scan(&m.ID, &svc, &m.ServiceName, &m.ServiceIcon, &sec, &m.Name, &m.Kind, &m.Target, &m.TargetMode,
 			&m.IntervalS, &m.TimeoutS, &m.Retries, &m.ExpectedStatus, &m.Keyword, &m.IgnoreTLS, &m.Enabled, &m.Muted,
 			&m.Priority, &m.Sound, &m.Status, &lastCheck, &lastChange, &lat, &m.LastMessage, &m.ServiceArchived); err != nil {
 			rows.Close()
@@ -96,7 +97,7 @@ func (s *Server) listMonitors(ctx context.Context, where string, args ...any) ([
 	}
 	rows.Close()
 
-	// Resolved targets follow the current access mode.
+	// Resolved targets use each monitor's pinned mode (global mode as fallback).
 	cfgs, err := monitor.LoadConfigs(ctx, s.DB, s.accessMode(ctx), "1 = 1")
 	if err != nil {
 		return nil, err
@@ -135,6 +136,7 @@ type monitorInput struct {
 	Name           *string `json:"name"`
 	Kind           *string `json:"kind"`
 	Target         *string `json:"target"`
+	TargetMode     *string `json:"targetMode"`
 	IntervalS      *int    `json:"intervalS"`
 	TimeoutS       *int    `json:"timeoutS"`
 	Retries        *int    `json:"retries"`
@@ -150,6 +152,9 @@ type monitorInput struct {
 func (in monitorInput) validate() error {
 	if in.Kind != nil && oneOf("http", "tcp", "ping", "dns")(*in.Kind) != nil {
 		return errors.New("kind must be http, tcp, ping or dns")
+	}
+	if in.TargetMode != nil && oneOf("dns", "direct")(*in.TargetMode) != nil {
+		return errors.New("targetMode must be dns or direct")
 	}
 	if in.IntervalS != nil && (*in.IntervalS < 10 || *in.IntervalS > 86400) {
 		return errors.New("interval must be 10s–24h")
@@ -181,9 +186,10 @@ func (s *Server) handleCreateMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.DB.ExecContext(r.Context(), `INSERT INTO monitors
-		(service_id, name, kind, target, interval_s, timeout_s, retries, expected_status, keyword, ignore_tls, enabled, muted, pushover_priority, pushover_sound)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(service_id, name, kind, target, target_mode, interval_s, timeout_s, retries, expected_status, keyword, ignore_tls, enabled, muted, pushover_priority, pushover_sound)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		in.ServiceID, strings.TrimSpace(deref(in.Name, "")), deref(in.Kind, "http"), strings.TrimSpace(deref(in.Target, "")),
+		deref(in.TargetMode, s.accessMode(r.Context())),
 		deref(in.IntervalS, 60), deref(in.TimeoutS, 10), deref(in.Retries, 2), deref(in.ExpectedStatus, "200-399"),
 		deref(in.Keyword, ""), deref(in.IgnoreTLS, true), deref(in.Enabled, true), deref(in.Muted, false),
 		deref(in.Priority, 0), deref(in.Sound, ""))
@@ -219,14 +225,14 @@ func (s *Server) handleUpdateMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.DB.ExecContext(r.Context(), `UPDATE monitors SET
 		service_id = CASE WHEN ? THEN NULL ELSE COALESCE(?, service_id) END,
-		name = COALESCE(?, name), kind = COALESCE(?, kind), target = COALESCE(?, target),
+		name = COALESCE(?, name), kind = COALESCE(?, kind), target = COALESCE(?, target), target_mode = COALESCE(?, target_mode),
 		interval_s = COALESCE(?, interval_s), timeout_s = COALESCE(?, timeout_s), retries = COALESCE(?, retries),
 		expected_status = COALESCE(?, expected_status), keyword = COALESCE(?, keyword), ignore_tls = COALESCE(?, ignore_tls),
 		enabled = COALESCE(?, enabled), muted = COALESCE(?, muted),
 		pushover_priority = COALESCE(?, pushover_priority), pushover_sound = COALESCE(?, pushover_sound),
 		status = CASE WHEN ? = 0 THEN 'pending' ELSE status END
 		WHERE id = ?`,
-		in.ClearService, in.ServiceID, trimPtr(in.Name), in.Kind, trimPtr(in.Target),
+		in.ClearService, in.ServiceID, trimPtr(in.Name), in.Kind, trimPtr(in.Target), in.TargetMode,
 		in.IntervalS, in.TimeoutS, in.Retries, in.ExpectedStatus, in.Keyword, in.IgnoreTLS,
 		in.Enabled, in.Muted, in.Priority, in.Sound, deref(in.Enabled, true), id)
 	if err != nil {

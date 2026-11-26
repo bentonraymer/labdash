@@ -214,7 +214,7 @@ export const useMonitorHistory = (id: number, range: HistoryRange) =>
   });
 
 export type MonitorInput = Partial<
-  Pick<Monitor, "name" | "kind" | "target" | "intervalS" | "timeoutS" | "retries" | "expectedStatus" | "keyword" | "ignoreTls" | "enabled" | "muted" | "priority" | "sound">
+  Pick<Monitor, "name" | "kind" | "target" | "targetMode" | "intervalS" | "timeoutS" | "retries" | "expectedStatus" | "keyword" | "ignoreTls" | "enabled" | "muted" | "priority" | "sound">
 > & { serviceId?: number | null; clearService?: boolean };
 
 function useInvalidateMonitoring() {

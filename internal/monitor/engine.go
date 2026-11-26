@@ -25,7 +25,8 @@ type Config struct {
 	HostName    string
 	Kind        string
 	Target      string
-	Derived     bool // target came from the service, not an explicit override
+	TargetMode  string // access mode pinned at setup ('' = follow the global switch)
+	Derived     bool   // target came from the service, not an explicit override
 	Interval    time.Duration
 	Timeout     time.Duration
 	Retries     int
@@ -205,10 +206,11 @@ func (e *Engine) load(ctx context.Context) error {
 	return nil
 }
 
-// LoadConfigs reads monitors (filtered by where) with targets resolved for mode.
+// LoadConfigs reads monitors (filtered by where) with targets resolved.
+// mode is the global access mode, used only for monitors without a pinned one.
 func LoadConfigs(ctx context.Context, db *sql.DB, mode, where string, args ...any) ([]Config, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT m.id, m.service_id, d.host_id, m.name, COALESCE(s.name, ''), COALESCE(h.name, ''), m.kind, m.target, m.interval_s, m.timeout_s,
+		SELECT m.id, m.service_id, d.host_id, m.name, COALESCE(s.name, ''), COALESCE(h.name, ''), m.kind, m.target, m.target_mode, m.interval_s, m.timeout_s,
 		       m.retries, m.expected_status, m.keyword, m.ignore_tls, m.muted, m.pushover_priority, m.pushover_sound,
 		       COALESCE(s.dns_url, ''), COALESCE(s.direct_scheme, 'http'), COALESCE(s.direct_ip, ''), s.direct_port, COALESCE(s.direct_path, '')
 		FROM monitors m
@@ -226,7 +228,7 @@ func LoadConfigs(ctx context.Context, db *sql.DB, mode, where string, args ...an
 		var svcID, hostID, port sql.NullInt64
 		var interval, timeout int
 		var t urls.Target
-		if err := rows.Scan(&c.ID, &svcID, &hostID, &c.Name, &c.ServiceName, &c.HostName, &c.Kind, &c.Target, &interval, &timeout,
+		if err := rows.Scan(&c.ID, &svcID, &hostID, &c.Name, &c.ServiceName, &c.HostName, &c.Kind, &c.Target, &c.TargetMode, &interval, &timeout,
 			&c.Retries, &c.Expected, &c.Keyword, &c.IgnoreTLS, &c.Muted, &c.Priority, &c.Sound,
 			&t.DNSURL, &t.DirectScheme, &t.DirectIP, &port, &t.DirectPath); err != nil {
 			return nil, err
@@ -242,7 +244,11 @@ func LoadConfigs(ctx context.Context, db *sql.DB, mode, where string, args ...an
 			t.DirectPort = &p
 		}
 		if c.Target == "" {
-			c.Target = DeriveTarget(c.Kind, t, mode)
+			m := mode
+			if c.TargetMode != "" {
+				m = c.TargetMode // pinned at setup; the global switch doesn't move it
+			}
+			c.Target = DeriveTarget(c.Kind, t, m)
 			c.Derived = true
 		}
 		c.Interval = time.Duration(max(interval, 10)) * time.Second

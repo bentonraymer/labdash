@@ -163,7 +163,7 @@ func (s *Server) handleServiceWizard(w http.ResponseWriter, r *http.Request) {
 		if interval < 10 {
 			interval = 60
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO monitors(service_id, kind, interval_s) VALUES (?, ?, ?)`, id, in.Monitor.Kind, interval)
+		res, err := tx.ExecContext(ctx, `INSERT INTO monitors(service_id, kind, interval_s, target_mode) VALUES (?, ?, ?, ?)`, id, in.Monitor.Kind, interval, s.accessMode(ctx))
 		if err != nil {
 			serverErr(w, err)
 			return

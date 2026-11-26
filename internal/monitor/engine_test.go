@@ -131,6 +131,43 @@ func TestEngineLifecycle(t *testing.T) {
 	}
 }
 
+// A monitor pins the access mode chosen at setup: flipping the global
+// DNS/IP switch must not change what it checks. Legacy rows ('') still follow.
+func TestPinnedTargetMode(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx := context.Background()
+	d.Exec(`INSERT INTO services(id, name, dns_url, direct_ip, direct_port) VALUES (1, 'Jellyfin', 'https://jf.example.com', '192.168.8.10', 8096)`)
+	d.Exec(`INSERT INTO monitors(id, service_id, kind, target_mode) VALUES (1, 1, 'http', 'dns')`)
+	d.Exec(`INSERT INTO monitors(id, service_id, kind, target_mode) VALUES (2, 1, 'http', '')`)
+
+	for _, mode := range []string{"dns", "direct"} {
+		cfgs, err := monitor.LoadConfigs(ctx, d, mode, "1 = 1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cfgs {
+			switch c.ID {
+			case 1: // pinned to DNS at setup
+				if c.Target != "https://jf.example.com" {
+					t.Fatalf("mode %s: pinned monitor target = %s", mode, c.Target)
+				}
+			case 2: // legacy: follows the global switch
+				want := "https://jf.example.com"
+				if mode == "direct" {
+					want = "http://192.168.8.10:8096"
+				}
+				if c.Target != want {
+					t.Fatalf("mode %s: legacy monitor target = %s, want %s", mode, c.Target, want)
+				}
+			}
+		}
+	}
+}
+
 func TestRollup(t *testing.T) {
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {

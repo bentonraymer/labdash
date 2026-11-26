@@ -102,6 +102,7 @@ export interface Monitor {
   name: string;
   kind: MonitorKind;
   target: string;
+  targetMode: AccessMode | "";
   resolvedTarget: string;
   intervalS: number;
   timeoutS: number;

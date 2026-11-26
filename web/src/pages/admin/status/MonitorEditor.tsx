@@ -2,7 +2,7 @@ import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { Trash2 } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { useDeleteMonitor, useLaunchpad, useMonitors, useSaveMonitor } from "@/lib/queries";
-import type { Monitor, MonitorKind } from "@/lib/types";
+import type { AccessMode, Monitor, MonitorKind } from "@/lib/types";
 
 const kinds: { id: MonitorKind; label: string; hint: string }[] = [
   { id: "http", label: "HTTP(S)", hint: "Requests the URL and checks the status code (and optionally a keyword)." },
@@ -26,6 +26,7 @@ interface Form {
   name: string;
   kind: MonitorKind;
   target: string;
+  targetMode: AccessMode;
   intervalS: number;
   timeoutS: number;
   retries: number;
@@ -43,6 +44,7 @@ const defaults: Form = {
   name: "",
   kind: "http",
   target: "",
+  targetMode: "dns",
   intervalS: 60,
   timeoutS: 10,
   retries: 2,
@@ -73,6 +75,7 @@ export function MonitorEditor({ open, onClose, monitor, serviceId }: { open: boo
             name: monitor.name,
             kind: monitor.kind,
             target: monitor.target,
+            targetMode: monitor.targetMode || (data?.settings.access_mode ?? "dns"),
             intervalS: monitor.intervalS,
             timeoutS: monitor.timeoutS,
             retries: monitor.retries,
@@ -84,7 +87,7 @@ export function MonitorEditor({ open, onClose, monitor, serviceId }: { open: boo
             priority: monitor.priority,
             sound: monitor.sound,
           }
-        : { ...defaults, serviceId: serviceId ? String(serviceId) : "" },
+        : { ...defaults, serviceId: serviceId ? String(serviceId) : "", targetMode: data?.settings.access_mode ?? "dns" },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, monitor, serviceId]);
@@ -92,7 +95,7 @@ export function MonitorEditor({ open, onClose, monitor, serviceId }: { open: boo
   const svc = data?.services.find((s) => String(s.id) === f.serviceId);
   const derivedHint = svc
     ? f.kind === "http"
-      ? svc.url || "service has no URL"
+      ? (f.targetMode === "direct" ? svc.directUrl || svc.dnsUrl : svc.dnsUrl || svc.directUrl) || "service has no URL"
       : f.kind === "tcp"
         ? svc.directIp && svc.directPort
           ? `${svc.directIp}:${svc.directPort}`
@@ -112,6 +115,7 @@ export function MonitorEditor({ open, onClose, monitor, serviceId }: { open: boo
         name: f.name,
         kind: f.kind,
         target: f.target,
+        targetMode: f.targetMode,
         intervalS: f.intervalS,
         timeoutS: f.timeoutS,
         retries: f.retries,
@@ -207,7 +211,26 @@ export function MonitorEditor({ open, onClose, monitor, serviceId }: { open: boo
             onChange={(e) => set("target", e.target.value)}
             placeholder={svc ? `auto → ${derivedHint}` : { http: "https://…", tcp: "192.168.8.10:22", ping: "192.168.8.1", dns: "jellyfin.home.example.com" }[f.kind]}
           />
-          {svc && f.kind === "http" && !f.target && <p className="mt-1 text-xs text-faint">Follows the DNS / IP access-mode switch.</p>}
+          {svc && f.kind === "http" && !f.target && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted">Check via</span>
+              <div className="flex rounded-md border border-line p-0.5" role="radiogroup" aria-label="Check via">
+                {(["dns", "direct"] as const).map((m) => (
+                  <button
+                    type="button"
+                    key={m}
+                    role="radio"
+                    aria-checked={f.targetMode === m}
+                    onClick={() => set("targetMode", m)}
+                    className={f.targetMode === m ? "rounded px-2.5 py-1 text-xs bg-white/10 text-fg" : "rounded px-2.5 py-1 text-xs text-muted hover:text-fg"}
+                  >
+                    {m === "dns" ? "DNS name" : "Direct IP"}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-faint">Pinned at setup — the DNS / IP access-mode switch won't change it.</span>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-3 gap-3">

@@ -206,8 +206,9 @@ func cleanErr(err error) string {
 type ServiceTarget = urls.Target
 
 // DeriveTarget picks what to check when a monitor has no explicit target.
-// HTTP follows the global access mode so monitors match how links open;
-// TCP and ping prefer the direct IP since that's what they test.
+// HTTP uses the mode pinned on the monitor at setup (falling back to the
+// global access mode); TCP and ping prefer the direct IP since that's what
+// they test.
 func DeriveTarget(kind string, t ServiceTarget, mode string) string {
 	dnsHost, dnsPort := "", ""
 	if u, err := url.Parse(t.DNSURL); err == nil && u.Host != "" {
